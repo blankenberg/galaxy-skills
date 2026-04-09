@@ -59,7 +59,7 @@ Examples:
 - `RNA-seq` → `rna_seq`
 - `ChIP-seq` → `chip_seq`
 
-Python implementation (from `scripts/fix_lockfile.py`):
+One implementation of this normalization in `galaxyproject/usegalaxy-tools` is `scripts/fix_lockfile.py`:
 ```python
 def section_id_chr(c):
     return (c if c in string.ascii_letters + string.digits else '_').lower()
@@ -113,13 +113,29 @@ Base URL: `https://toolshed.g2.bx.psu.edu/api`
    - Contains `tool_versions` dict and/or `tools` array with version info
    - Match the desired version against tool version strings
 
-## Lint script
+## Fix and lint workflow
+
+For `galaxyproject/usegalaxy-tools`, prefer the top-level commands documented by the repository:
+
+```bash
+make TOOLSET=<server_name> fix
+make TOOLSET=<server_name> fix-no-deps
+make TOOLSET=<server_name> lint
+```
+
+- `fix` is the normal workflow for regenerating `.yml.lock`
+- `fix-no-deps` is useful when intentionally pinning a specific revision
+- `lint` validates the resulting files
+
+If needed, the repository also contains lower-level helper scripts.
+
+## Helper script details
 
 ```bash
 python scripts/fix_lockfile.py path/to/section.yml
 ```
 
-This script:
+In `galaxyproject/usegalaxy-tools`, this script:
 - Deduplicates tools
 - Sorts revisions alphabetically
 - Sets `tool_panel_section_id` from the label

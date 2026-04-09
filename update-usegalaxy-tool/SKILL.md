@@ -1,127 +1,170 @@
 ---
 name: update-usegalaxy-tool
-description: Add/update a ToolShed tool revision in usegalaxy-tools repo
-argument-hint: [tool-name] [owner] [version] [sections]
-disable-model-invocation: true
-allowed-tools: Bash, Read, Edit, Write, Glob, Grep
+description: Update a ToolShed tool revision in the usegalaxy-tools repository by locating the correct changeset, editing section YAML files, regenerating lock files, and preparing a commit without pushing.
 ---
 
 # Update UseGalaxy Tool
 
-Add or update a Galaxy ToolShed tool revision in the `usegalaxy-tools` repository.
+Use this skill when working in a clone of `galaxyproject/usegalaxy-tools` and the task is to add or update a ToolShed tool in one or more section files.
 
-## Arguments
+## When to Use This Skill
 
-- `$0` — tool name (e.g. `diamond`)
-- `$1` — ToolShed owner (e.g. `bgruening`)
-- `$2` — version string or `latest` (e.g. `2.1.22`)
-- `$3` — comma-separated target section(s) (e.g. `metagenomic_analysis,proteomics`)
+- Add a new ToolShed tool to one or more sections
+- Update an existing tool to a newer ToolShed revision
+- Create a new section file pair for a tool
+- Remove a tool from sections it should no longer appear in
+
+## Inputs to Collect
+
+Before editing, identify:
+
+- Tool name
+- ToolShed owner
+- Requested version, or `latest`
+- Target section IDs as a comma-separated list
+
+Example:
+
+```text
+diamond bgruening 2.1.22 metagenomic_analysis,proteomics
+```
 
 ## Workflow
 
-### Step 1 — Detect toolset
+### 1. Confirm repository layout
 
-Scan the current working directory for `usegalaxy.org/` and/or `test.galaxyproject.org/` directories.
+Scan the current working directory for `usegalaxy.org/` and/or `test.galaxyproject.org/`.
 
-- If neither exists, error: "Not in a usegalaxy-tools repo"
-- Default: operate on all found toolsets
+- If neither exists, stop and report that the current directory does not look like `usegalaxy-tools`
+- If one exists, operate on that toolset
+- If both exist, default to both unless the user specifies otherwise
 
-### Step 2 — Resolve revision from ToolShed
+### 2. Resolve the ToolShed revision
 
-Use the ToolShed API to find the changeset revision matching the requested version.
+Use the main ToolShed API to map the requested version to an installable changeset revision.
+
+Suggested API flow:
 
 ```bash
-# Get repo ID
-REPO=$(curl -s "https://toolshed.g2.bx.psu.edu/api/repositories?name=$0&owner=$1")
-REPO_ID=$(echo "$REPO" | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['id'])")
-
-# Get all installable revisions
-REVISIONS=$(curl -s "https://toolshed.g2.bx.psu.edu/api/repositories/$REPO_ID/installable_revisions")
-```
-
-For each revision hash, fetch metadata to find the one matching `$2`:
-```bash
+curl -s "https://toolshed.g2.bx.psu.edu/api/repositories?name=$TOOL_NAME&owner=$OWNER"
+curl -s "https://toolshed.g2.bx.psu.edu/api/repositories/$REPO_ID/installable_revisions"
 curl -s "https://toolshed.g2.bx.psu.edu/api/repositories/$REPO_ID/changeset_revision/$HASH"
 ```
 
-Look for `"tool_versions"` keys containing `$2` in the version string, or check `"tools"` array `"version"` field.
+Match the requested version against revision metadata.
 
-If `$2` is `latest`, use the last revision in the installable_revisions list and report what version it corresponds to.
+- Check `tool_versions` keys
+- Also check any `tools[].version` values
+- If the requested version is `latest`, use the last installable revision and report the resolved version
 
-Display: `Found revision: $HASH (version $VERSION)`
+Report the result clearly before editing:
 
-### Step 3 — Find current occurrences
-
-Search across all `.yml` and `.yml.lock` files in each toolset directory:
-
-```
-grep -rl "name: $0" {toolset}/*.yml
+```text
+Found revision: <hash> (version <version>)
 ```
 
-Report which sections currently have the tool and which revisions are installed.
+If network access is unavailable in the current environment, say so explicitly and stop rather than guessing.
 
-### Step 4 — Compute diff plan
+### 3. Find current occurrences
 
-For each section in `$3` (comma-separated):
+Search all relevant `.yml` and `.yml.lock` files for the tool.
+
+Typical search:
+
+```bash
+grep -rl "name: <tool_name>" usegalaxy.org test.galaxyproject.org
+```
+
+Summarize:
+
+- Which sections already contain the tool
+- Which revisions are currently locked
+- Whether any target sections already exist
+
+### 4. Compute the edit plan
+
+For each requested section:
 
 | Situation | Action |
 |-----------|--------|
-| Section exists, tool present | Add new revision to `.yml.lock` `revisions` list |
-| Section exists, tool absent | Add tool to both `.yml` and `.yml.lock` |
-| Section `.yml` doesn't exist | Create new `.yml` + `.yml.lock` files |
-| Tool in section NOT in `$3` | Remove tool from both `.yml` and `.yml.lock` |
+| Section exists, tool present | Add the new revision to the lock entry |
+| Section exists, tool absent | Add the tool to both `.yml` and `.yml.lock` |
+| Section file pair does not exist | Create new `.yml` and `.yml.lock` files |
+| Tool appears in a section not requested | Remove it only if the user asked for that cleanup |
 
-**Present the plan to the user and wait for confirmation before editing.**
+Present the planned file changes before editing when the request is ambiguous or when removals are involved.
 
-### Step 5 — Edit files
+### 5. Edit section files
 
-Read `references/file-formats.md` (in this skill's directory) for file format details.
+Read `references/file-formats.md` in this skill directory before making format-sensitive edits.
 
-**Adding tool to `.yml`:** Insert under `tools:`:
+Apply these rules:
+
+- `.yml` contains the unlocked tool list
+- `.yml.lock` contains the same tool plus `revisions`
+- Keep YAML indentation consistent with existing files
+- Keep `revisions` sorted alphabetically
+- Preserve unrelated entries
+
+When adding a tool to `.yml`:
+
 ```yaml
-- name: $TOOL_NAME
-  owner: $OWNER
+- name: TOOL_NAME
+  owner: OWNER
 ```
 
-**Adding tool to `.yml.lock`:** Insert a block:
+When adding a tool to `.yml.lock`:
+
 ```yaml
-- name: $TOOL_NAME
-  owner: $OWNER
+- name: TOOL_NAME
+  owner: OWNER
   revisions:
-  - $HASH
-  tool_panel_section_id: $SECTION_ID
-  tool_panel_section_label: $SECTION_LABEL
+  - CHANGESET_HASH
+  tool_panel_section_id: SECTION_ID
+  tool_panel_section_label: SECTION_LABEL
 ```
 
-**Adding revision to existing tool in `.yml.lock`:** Insert the new hash into the `revisions` list, keeping alphabetical order.
+When creating a new section file pair, use the templates and section ID rules from `references/file-formats.md`.
 
-**Removing a tool:** Delete the tool's `- name: ... owner: ...` block from `.yml` and the full block (including revisions/section info) from `.yml.lock`.
+### 6. Regenerate or validate lock files
 
-**Creating new section files:** See `references/file-formats.md` for templates.
+Prefer the target repository's documented workflow for regenerating and validating lock files.
 
-### Step 6 — Lint
-
-Run the lockfile fixer on each modified `.yml` file:
+For `galaxyproject/usegalaxy-tools`, the repository README documents:
 
 ```bash
-python scripts/fix_lockfile.py $MODIFIED_YML_FILE
+make TOOLSET=<server_name> fix
+make TOOLSET=<server_name> fix-no-deps
+make TOOLSET=<server_name> lint
 ```
 
-Then check `git diff` to see if fix_lockfile changed anything unexpected beyond what you edited. Flag any surprises to the user.
+Use `fix` for the normal "latest version" workflow. Use `fix-no-deps` only when intentionally pinning a specific revision and then review the resulting `.yml.lock` changes carefully.
 
-### Step 7 — Commit (stop here)
+If a repository exposes a lower-level helper such as `scripts/fix_lockfile.py`, it can be used when appropriate, but prefer the repo's top-level documented commands over internal implementation details.
 
-- Create branch: `update_${tool_name}_${version}` (if not already on it)
-- Stage all changed files
-- Commit with message like: `Update $TOOL_NAME to $VERSION in $SECTIONS`
-- **Do NOT push or create PR.** Ask the user if they want to push/PR.
+After regeneration or linting, review the diff and flag unexpected reordering or unrelated normalization.
+
+### 7. Prepare commit, but do not push
+
+If the user asked for a commit:
+
+- Create or switch to a branch like `update_<tool_name>_<version>`
+- Stage the changed files
+- Commit with a message like `Update <tool_name> to <version> in <sections>`
+
+Do not push and do not open a PR unless the user explicitly asks.
+
+## References
+
+- `references/file-formats.md` for `.yml` and `.yml.lock` structure
+- The target repository's own documented fix and lint workflow
 
 ## Troubleshooting
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| ToolShed API returns empty array | Tool name or owner is misspelled | Double-check name/owner against toolshed.g2.bx.psu.edu |
-| No revision matches requested version | Version string doesn't match ToolShed metadata exactly | Use `latest` to find the most recent, then check what version strings are available |
-| `fix_lockfile.py` reorders unrelated tools | Lock file was previously unsorted | Expected — review the diff and commit the normalization separately |
-| Tool appears in unexpected sections after update | Existing entries in other sections weren't noticed in Step 3 | Re-run Step 3 and review all occurrences before editing |
-| YAML parse errors after editing | Indentation mismatch (spaces vs tabs, wrong depth) | Lock files use 2-space indent; revision hashes are indented under `revisions:` with `- ` prefix |
+| ToolShed repository lookup returns an empty array | Tool name or owner is wrong | Re-check the ToolShed repository name and owner |
+| No revision matches the requested version | The requested version string does not match ToolShed metadata exactly | Inspect available revision metadata or use `latest` first |
+| Lockfile regeneration changes unrelated entries | Existing lockfile was unsorted or stale | Review the diff and call out normalization separately |
+| YAML parse errors appear after editing | Indentation or list structure is wrong | Re-check formatting against existing files and `references/file-formats.md` |
+| The documented validation command is unavailable | The repository layout differs from expectations or dependencies are missing | Report what command failed and avoid claiming automated validation ran |
